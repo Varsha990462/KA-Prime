@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>KA Prime | Investor Portal</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+
+    <div id="loginOverlay" class="login-screen">
+        <div class="login-box">
+            <h1>KA<span>PRIME</span></h1>
+            <p>Institutional Marketplace Access</p>
+            <input type="text" id="userInput" placeholder="Enter Official Name (e.g., Maria Jerome)">
+            <input type="password" placeholder="Access Key">
+            <button onclick="login()" class="login-btn">Secure Login</button>
+        </div>
+    </div>
+
+    <div id="mainDashboard" style="display:none">
+        <nav class="navbar">
+            <div class="logo">KA<span>PRIME</span></div>
+            <div class="user-info" style="color:white">👤 <span id="userNameDisplay" style="font-weight:bold"></span></div>
+        </nav>
+
+        <div class="container">
+            <div class="filter-bar">
+                <div class="filter-group">
+                    <label>Search Location</label>
+                    <input type="text" id="search" placeholder="E.g. Hubballi..." oninput="refreshGrid()">
+                </div>
+                <div class="filter-group">
+                    <label>Property Type</label>
+                    <select id="type" onchange="refreshGrid()">
+                        <option value="">All Categories</option>
+                        <option value="Apartment">Apartment</option>
+                        <option value="Villa">Villa</option>
+                        <option value="Plot">Plot</option>
+                        <option value="Commercial">Commercial</option>
+                    </select>
+                </div>
+                <div class="filter-group">
+                    <label>Sort By</label>
+                    <select id="sort" onchange="refreshGrid()">
+                        <option value="id">Latest First</option>
+                        <option value="price_asc">Price: Low to High</option>
+                        <option value="price_desc">Price: High to Low</option>
+                        <option value="approaches">Most Popular</option>
+                    </select>
+                </div>
+            </div>
+
+            {% with msgs = get_flashed_messages() %}
+                {% if msgs %}{% for m in msgs %}<div class="alert">{{m}}</div>{% endfor %}{% endif %}
+            {% endwith %}
+
+            <div id="propertyGrid" class="grid"></div>
+        </div>
+    </div>
+
+    <div id="propModal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal()">&times;</span>
+            <div id="modalBody"></div>
+        </div>
+    </div>
+
+    <script>
+        let sessionUser = "";
+
+        // 1. AUTO-LOGIN CHECK (Prevents white screen by checking if elements exist)
+        window.onload = function() {
+            const savedUser = localStorage.getItem('loggedUser');
+            if (savedUser) {
+                sessionUser = savedUser;
+                const overlay = document.getElementById('loginOverlay');
+                const dashboard = document.getElementById('mainDashboard');
+                const nameSpan = document.getElementById('userNameDisplay');
+                
+                if(overlay && dashboard) {
+                    overlay.style.display = 'none';
+                    dashboard.style.display = 'block';
+                    if(nameSpan) nameSpan.innerText = sessionUser;
+                    refreshGrid();
+                }
+            }
+        };
+
+        // 2. LOGIN FUNCTION
+        function login() {
+            const inputName = document.getElementById('userInput').value;
+            if(inputName.trim() !== "") {
+                sessionUser = inputName; 
+                localStorage.setItem('loggedUser', sessionUser); 
+                document.getElementById('loginOverlay').style.display = 'none'; 
+                document.getElementById('mainDashboard').style.display = 'block'; 
+                document.getElementById('userNameDisplay').innerText = sessionUser; 
+                refreshGrid();
+            } else {
+                alert("Please enter a valid official name.");
+            }
+        }
+
+        // 3. REFRESH GRID
+        async function refreshGrid() {
+            const loc = document.getElementById('search').value;
+            const type = document.getElementById('type').value;
+            const sort = document.getElementById('sort').value;
+            
+            try {
+                const res = await fetch(`/api/properties?location=${loc}&type=${type}&sort=${sort}`);
+                const properties = await res.json();
+                
+                const grid = document.getElementById('propertyGrid');
+                if(!grid) return;
+
+                grid.innerHTML = properties.map(p => `
+                    <div class="card" onclick="openDetails(${p.id})">
+                        <div class="card-img" style="background-image: url('/static/images/${p.id}.jpg')">
+                            ${p.approach_count > 0 ? `<div class="demand-badge">🔥 ${p.approach_count} Approaches</div>` : ''}
+                        </div>
+                        <div class="card-info">
+                            <span class="price-tag">₹${Number(p.price).toLocaleString()}</span>
+                            <h3>${p.title}</h3>
+                            <p>📍 ${p.location}</p>
+                        </div>
+                    </div>
+                `).join('');
+            } catch (err) {
+                console.error("Fetch error:", err);
+            }
+        }
+
+        // 4. MODAL LOGIC
+        async function openDetails(id) {
+            try {
+                const resProp = await fetch('/api/properties');
+                const props = await resProp.json();
+                const p = props.find(item => item.id === id);
+
+                const resApp = await fetch(`/api/approaches/${id}`);
+                const apps = await resApp.json();
+
+                document.getElementById('modalBody').innerHTML = `
+                    <h2>${p.title}</h2>
+                    <div class="split">
+                        <div class="activity">
+                            <span class="activity-header">Market Activity</span>
+                            ${apps.length > 0 ? apps.map(a => `
+                                <div class="log-item">
+                                    <span>👤 ${a.customer_name}</span>
+                                    <span class="amt">₹${Number(a.offer_price).toLocaleString()}</span>
+                                </div>
+                            `).join('') : '<p>No bids yet.</p>'}
+                        </div>
+                        <div class="bid-form">
+                            <h4>Place Official Offer</h4>
+                            <form action="/submit_bid/${p.id}" method="POST">
+                                <input type="hidden" name="customer" value="${sessionUser}">
+                                <label style="display:block; margin-bottom:10px;">Proposing as: <b>${sessionUser}</b></label>
+                                <input type="number" name="amount" placeholder="Your Price (₹)" required style="width:100%; padding:10px; margin-bottom:10px; border-radius:8px; border:1px solid #ddd;">
+                                <textarea name="note" placeholder="Terms..." required style="width:100%; padding:10px; margin-bottom:10px; border-radius:8px; border:1px solid #ddd;"></textarea>
+                                <button type="submit" class="submit-btn">Confirm Offer</button>
+                            </form>
+                        </div>
+                    </div>
+                `;
+                document.getElementById('propModal').style.display = 'flex';
+            } catch (err) {
+                console.error("Modal error:", err);
+            }
+        }
+
+        function closeModal() { document.getElementById('propModal').style.display = 'none'; }
+    </script>
+</body>
+</html>
